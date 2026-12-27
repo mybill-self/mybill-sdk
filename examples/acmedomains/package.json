@@ -1,0 +1,12 @@
+{
+    "slug": "acmedomains",
+    "kind": "domain_providers",
+    "name": "Acme Domains",
+    "version": "1.0.0",
+    "description": "Register and manage domains through Acme Domains.",
+    "author": "Your Name",
+    "website": "https://example.com",
+    "contract": 1,
+    "min_mybill": "1.0.64",
+    "requires_php": "8.3"
+}

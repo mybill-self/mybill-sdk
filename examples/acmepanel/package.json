@@ -1,0 +1,12 @@
+{
+    "slug": "acmepanel",
+    "kind": "servers",
+    "name": "Acme Panel",
+    "version": "1.0.0",
+    "description": "Create hosting accounts on Acme Panel.",
+    "author": "Your Name",
+    "website": "https://example.com",
+    "contract": 1,
+    "min_mybill": "1.0.64",
+    "requires_php": "8.3"
+}

@@ -1,0 +1,12 @@
+{
+    "slug": "acmecloud",
+    "kind": "providers",
+    "name": "Acme Cloud",
+    "version": "1.0.0",
+    "description": "List and control Acme Cloud servers.",
+    "author": "Your Name",
+    "website": "https://example.com",
+    "contract": 1,
+    "min_mybill": "1.0.64",
+    "requires_php": "8.3"
+}

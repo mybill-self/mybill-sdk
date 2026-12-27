@@ -1,0 +1,147 @@
+#!/usr/bin/env php
+<?php
+
+const KINDS = [
+    'payment-gateways' => ['suffix' => 'Gateway', 'namespace' => 'Modules\\PaymentGateways', 'contract' => 'App\\Payments\\GatewayDriver', 'assets' => 'gateways', 'example' => ['acmepay', 'Acmepay', 'Acme Pay']],
+    'domain_providers' => ['suffix' => 'Registrar', 'namespace' => 'Modules\\DomainProviders', 'contract' => 'App\\Modules\\Registrars\\RegistrarModule', 'assets' => 'registrars', 'example' => ['acmedomains', 'Acmedomains', 'Acme Domains']],
+    'servers' => ['suffix' => 'Module', 'namespace' => 'Modules\\Servers', 'contract' => 'App\\Modules\\Servers\\ServerModule', 'assets' => 'servers', 'example' => ['acmepanel', 'Acmepanel', 'Acme Panel']],
+    'providers' => ['suffix' => 'Provider', 'namespace' => 'Modules\\Providers', 'contract' => 'App\\Modules\\Infra\\InfraProviderModule', 'assets' => 'providers', 'example' => ['acmecloud', 'Acmecloud', 'Acme Cloud']],
+];
+const ALIASES = ['gateway' => 'payment-gateways', 'registrar' => 'domain_providers', 'server' => 'servers', 'provider' => 'providers'];
+const EXTENSIONS = ['php', 'json', 'md', 'txt', 'svg', 'png', 'pem', 'crt', 'xml', 'xsd', 'wsdl', 'yml', 'yaml', 'stub', 'dist'];
+
+function stop(string $message): never
+{
+    fwrite(STDERR, "Error: {$message}\n");
+    exit(1);
+}
+
+function files(string $dir): array
+{
+    $out = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $rel = str_replace('\\', '/', substr($file->getPathname(), strlen($dir) + 1));
+        if (! preg_match('#(^|/)\.#', $rel) && ! str_starts_with($rel, 'dist/')) {
+            $out[$rel] = $file->getPathname();
+        }
+    }
+    ksort($out);
+
+    return $out;
+}
+
+function create(string $kind, string $slug, string $name): void
+{
+    $kind = ALIASES[$kind] ?? $kind;
+    isset(KINDS[$kind]) || stop('Choose a type: gateway, registrar, server or provider.');
+    preg_match('/^[a-z][a-z0-9_]{1,29}$/', $slug) || stop('The slug must be 2 to 30 small letters, numbers or underscores and start with a letter.');
+    $name = trim($name);
+    ($name !== '' && ! preg_match('/[\'"\\\\<>]/', $name)) || stop('The name is empty or has a character that is not allowed.');
+    $target = getcwd().'/'.$slug;
+    ! file_exists($target) || stop("The folder {$slug} already exists.");
+    [$oldSlug, $oldClass, $oldName] = KINDS[$kind]['example'];
+    $class = str_replace(' ', '', ucwords(str_replace('_', ' ', $slug)));
+    $swap = [$oldName => $name, $oldClass => $class, $oldSlug => $slug];
+    foreach (files(dirname(__DIR__).'/examples/'.$oldSlug) as $rel => $path) {
+        $to = $target.'/'.strtr($rel, $swap);
+        is_dir(dirname($to)) || mkdir(dirname($to), 0755, true);
+        file_put_contents($to, strtr(file_get_contents($path), $swap));
+    }
+    echo "Created {$slug}. Edit the files, then run: php ".basename(__FILE__)." check {$slug}\n";
+}
+
+function check(string $dir): array
+{
+    $dir = rtrim(str_replace('\\', '/', realpath($dir) ?: stop("The folder {$dir} was not found.")), '/');
+    $m = json_decode((string) @file_get_contents($dir.'/package.json'), true);
+    is_array($m) || stop('package.json is missing or is not valid JSON.');
+    $kind = $m['kind'] ?? '';
+    $slug = $m['slug'] ?? '';
+    isset(KINDS[$kind]) || stop('package.json: kind must be one of '.implode(', ', array_keys(KINDS)).'.');
+    preg_match('/^[a-z][a-z0-9_]{1,29}$/', $slug) || stop('package.json: slug must be 2 to 30 small letters, numbers or underscores.');
+    preg_match('/^\d{1,4}\.\d{1,4}\.\d{1,4}$/', $m['version'] ?? '') || stop('package.json: version must look like 1.0.0.');
+    trim((string) ($m['name'] ?? '')) !== '' || stop('package.json: name is empty.');
+    $spec = KINDS[$kind];
+    $base = "modules/{$kind}/{$slug}/";
+    $logo = "public/images/{$spec['assets']}/{$slug}.";
+    $pack = [];
+    $main = [];
+    foreach (files($dir) as $rel => $path) {
+        if ($rel === $logo.'svg' || $rel === $logo.'png') {
+            filesize($path) <= 512 * 1024 || stop('The logo is larger than 512 KB.');
+            $pack[$rel] = $path;
+
+            continue;
+        }
+        if (! str_starts_with($rel, $base)) {
+            if (str_starts_with($rel, 'modules/') || str_starts_with($rel, 'public/') || str_ends_with($rel, '.php')) {
+                stop("{$rel} is outside {$base}. Move it there or remove it.");
+            }
+            if (! str_contains($rel, '/')) {
+                $pack[$rel] = $path;
+            }
+
+            continue;
+        }
+        in_array(strtolower(pathinfo($rel, PATHINFO_EXTENSION)), EXTENSIONS, true) || ! str_contains(basename($rel), '.') || stop("{$rel}: this file type is not allowed.");
+        if (str_ends_with($rel, '.php')) {
+            try {
+                token_get_all(file_get_contents($path), TOKEN_PARSE);
+            } catch (ParseError $e) {
+                stop("{$rel} line {$e->getLine()}: {$e->getMessage()}");
+            }
+            if (dirname($rel).'/' === $base && str_ends_with($rel, $spec['suffix'].'.php')) {
+                $main[] = $rel;
+            }
+        }
+        $pack[$rel] = $path;
+    }
+    count($main) === 1 || stop("There must be exactly one file in {$base} with a name that ends in {$spec['suffix']}.php.");
+
+    $short = basename($main[0], '.php');
+    $prefix = $spec['namespace'].'\\'.substr($short, 0, -strlen($spec['suffix'])).'\\';
+    $class = $prefix.$short;
+    spl_autoload_register(function (string $name) use ($prefix, $dir, $base): void {
+        $file = str_starts_with($name, 'App\\')
+            ? dirname(__DIR__).'/stubs/'.str_replace('\\', '/', substr($name, 4)).'.php'
+            : (str_starts_with($name, $prefix) ? $dir.'/'.$base.str_replace('\\', '/', substr($name, strlen($prefix))).'.php' : '');
+        if ($file !== '' && is_file($file)) {
+            require_once $file;
+        }
+    });
+    require_once $dir.'/'.$main[0];
+    class_exists($class, false) || stop("{$main[0]} must define the class {$class}.");
+    is_subclass_of($class, $spec['contract']) || stop("{$class} must extend the MyBill base class for this kind of module.");
+    $module = new $class;
+    $module->slug() === $slug || stop("slug() returns \"{$module->slug()}\", but package.json says \"{$slug}\".");
+    trim($module->name()) !== '' || stop('name() is empty.');
+    foreach ($kind === 'servers' ? $module->productConfigFields() : $module->configFields() as $field) {
+        (is_string($field['key'] ?? null) && is_string($field['label'] ?? null)) || stop('Every settings field needs a key and a label.');
+    }
+    echo "OK: {$m['name']} {$m['version']} passed the check.\n";
+
+    return [$m, $pack];
+}
+
+function pack_module(string $dir): void
+{
+    [$m, $files] = check($dir);
+    class_exists(ZipArchive::class) || stop('The PHP zip extension is required to make the ZIP file.');
+    is_dir('dist') || mkdir('dist', 0755, true);
+    $to = "dist/{$m['slug']}-{$m['version']}.zip";
+    $zip = new ZipArchive;
+    $zip->open($to, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true || stop("Could not write {$to}.");
+    foreach ($files as $rel => $path) {
+        $zip->addFile($path, $rel);
+    }
+    $zip->close();
+    echo "Made {$to}. Upload it in MyBill: App Store > Modules > Upload Module.\n";
+}
+
+[$command, $a, $b, $c] = array_pad(array_slice($argv, 1), 4, '');
+match ($command) {
+    'new' => create($a, $b, $c),
+    'check' => check($a ?: '.'),
+    'pack' => pack_module($a ?: '.'),
+    default => print("MyBill module tool\n\n  new <gateway|registrar|server|provider> <slug> \"<Name>\"\n  check <folder>\n  pack <folder>\n"),
+};
