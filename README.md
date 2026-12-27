@@ -2,7 +2,7 @@
 
 Build your own modules for [MyBill](https://mybill.com.bd) and install them from **App Store > Modules > Upload Module**. MyBill itself does not need to be changed or updated.
 
-> **Needs MyBill 1.0.64, which is coming soon.** You can build and check modules now, and upload them once your site has that version.
+> **Needs MyBill 1.0.64 or newer.** Update from **Admin > Tools > Update MyBill** if your site is older.
 
 You can build four kinds of module:
 
